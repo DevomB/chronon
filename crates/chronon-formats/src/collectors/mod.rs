@@ -32,6 +32,7 @@ pub use capture::{CaptureMetadata, ProcessCaptureInfo};
 pub use capture_env::current_host;
 #[cfg(feature = "chrometrace")]
 pub use chrometrace::ChrometraceCollector;
+pub use chronon_model::blocked_syscall_frame;
 pub use gecko::{GeckoCollector, GeckoOptions};
 pub use multiplex::MultiplexCollector;
 pub use opcode_labels::{OpcodeLabels, OpcodeNameTable};
@@ -43,27 +44,10 @@ pub use speedscope::SpeedscopeCollector;
 pub use stack_count::StackCountCollector;
 pub use stacks::{is_importlib_frame, FrameFilters};
 
-const SYSCALL_FRAME_PREFIX: &str = "syscall: ";
-const MAX_SYSCALL_LABEL_BYTES: usize = 1024;
-
-/// Build the synthetic leaf frame used for a thread blocked in a system call.
-///
-/// The UTF-8 label is limited to 1,024 bytes, including the prefix and the
-/// ellipsis used for a truncated description.
-#[must_use]
-pub fn blocked_syscall_frame(description: &str) -> chronon_model::FrameInfo {
-    let mut label = format!("{SYSCALL_FRAME_PREFIX}{description}");
-    if label.len() > MAX_SYSCALL_LABEL_BYTES {
-        let end = label.floor_char_boundary(MAX_SYSCALL_LABEL_BYTES - '…'.len_utf8());
-        label.truncate(end);
-        label.push('…');
-    }
-    chronon_model::FrameInfo::synthetic(&label)
-}
-
 #[cfg(feature = "chrometrace")]
 fn is_blocked_syscall_frame(name: &str, file: Option<&str>) -> bool {
-    file == Some(chronon_model::SYNTHETIC_FILENAME) && name.starts_with(SYSCALL_FRAME_PREFIX)
+    file == Some(chronon_model::SYNTHETIC_FILENAME)
+        && name.starts_with(chronon_model::SYSCALL_FRAME_PREFIX)
 }
 
 macro_rules! frame_filter_builders {
@@ -287,14 +271,15 @@ mod tests {
     fn blocked_syscall_frame_is_synthetic_and_bounded() {
         // GIVEN
         let description = "é".repeat(1024);
-        let description_bytes =
-            super::MAX_SYSCALL_LABEL_BYTES - super::SYSCALL_FRAME_PREFIX.len() - '…'.len_utf8();
+        let description_bytes = chronon_model::MAX_SYSCALL_LABEL_BYTES
+            - chronon_model::SYSCALL_FRAME_PREFIX.len()
+            - '…'.len_utf8();
 
         // WHEN
         let frame = blocked_syscall_frame(&description);
         let expected = format!(
             "{}{}…",
-            super::SYSCALL_FRAME_PREFIX,
+            chronon_model::SYSCALL_FRAME_PREFIX,
             "é".repeat(description_bytes / 'é'.len_utf8())
         );
 

@@ -69,15 +69,20 @@ rate and thread count.
 The mechanism for suspending threads is platform-specific.
 
 **On Linux**, Chronon uses **ptrace**. At the start of profiling, it
-calls `ptrace(PTRACE_SEIZE)` on each thread in the target process. This
-establishes a tracing relationship without stopping the thread -- the
-target keeps running normally. When a sample is needed, Chronon calls
+discovers live tasks from `/proc/<pid>/task`. It calls
+`ptrace(PTRACE_SEIZE)` on each thread it needs to stop; this establishes
+a tracing relationship without stopping the thread -- the target keeps
+running normally. When a sample is needed, Chronon calls
 `ptrace(PTRACE_INTERRUPT)` to halt the thread, reads its stack, then
-calls `ptrace(PTRACE_CONT)` to let it resume. This is the same
-seize-once pattern described in
+resumes it with `ptrace(PTRACE_CONT)` (or detaches it in `--native-only`
+mode so idle targets are not left attached between samples). This is the
+same ptrace stop pattern described in
 [Controlling the target process](native-unwinding.md#controlling-the-target-process),
 and it is designed to be lightweight: no signals are delivered, and the
-thread doesn't observe the stop.
+thread doesn't observe the stop. In `--native-only` mode, threads
+observed sleeping in a system call are sampled with a synthetic leaf
+frame without `PTRACE_INTERRUPT`; see
+[Why we must stop the target](native-unwinding.md#why-we-must-stop-the-target).
 
 **On macOS**, Chronon uses **Mach thread suspension**. It obtains a task
 port via `task_for_pid`, enumerates threads with `task_threads`, and
@@ -101,11 +106,14 @@ overlap in an important way.
 
 `--native` enables native stack unwinding: capturing the hardware call
 stack (C/C++/Rust frames) alongside the Python frame chain. Native
-unwinding **always requires thread suspension**, because the profiler
+unwinding **normally requires thread suspension**, because the profiler
 must read CPU registers (RIP, RSP, RBP on x86-64; PC, SP, FP, LR on
 AArch64), and registers can only be read from a stopped thread. This
 suspension happens automatically whenever `--native` is active,
-regardless of whether `--blocking` is set. See
+regardless of whether `--blocking` is set. On Linux `--native-only`
+runs, a thread observed blocked in a handled system call is instead
+sampled with a synthetic depth-1 `syscall:` leaf frame without stopping
+it, avoiding spurious `EINTR`. See
 [Why we must stop the target](native-unwinding.md#why-we-must-stop-the-target)
 for the full explanation.
 

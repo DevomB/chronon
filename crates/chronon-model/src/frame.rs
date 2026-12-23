@@ -7,6 +7,27 @@ use crate::RemoteAddress;
 /// Conventional filename for synthetic frames without a source location.
 pub const SYNTHETIC_FILENAME: &str = "~";
 
+/// Prefix used for synthetic frames representing a blocked system call.
+pub const SYSCALL_FRAME_PREFIX: &str = "syscall: ";
+
+/// Maximum UTF-8 byte length of a blocked-syscall frame label.
+pub const MAX_SYSCALL_LABEL_BYTES: usize = 1024;
+
+/// Build the synthetic leaf frame used for a thread blocked in a system call.
+///
+/// The UTF-8 label is limited to 1,024 bytes, including the prefix and the
+/// ellipsis used for a truncated description.
+#[must_use]
+pub fn blocked_syscall_frame(description: &str) -> FrameInfo {
+    let mut label = format!("{SYSCALL_FRAME_PREFIX}{description}");
+    if label.len() > MAX_SYSCALL_LABEL_BYTES {
+        let end = label.floor_char_boundary(MAX_SYSCALL_LABEL_BYTES - '…'.len_utf8());
+        label.truncate(end);
+        label.push('…');
+    }
+    FrameInfo::synthetic(&label)
+}
+
 /// Source code location information. Negative values mean unknown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LocationInfo {

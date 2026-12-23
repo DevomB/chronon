@@ -113,6 +113,22 @@ impl StoppedThread<'_> {
         self.token = None;
         Ok(())
     }
+
+    /// Detach a stopped thread instead of resuming it under ptrace.
+    ///
+    /// On failure the thread stays tracked so cleanup can retry.
+    ///
+    /// # Errors
+    /// Returns an error if the controller cannot detach the thread.
+    #[cfg(target_os = "linux")]
+    pub fn detach(mut self) -> crate::Result<()> {
+        let Some(token) = self.token.take() else {
+            return Err(crate::Error::InvalidData(
+                "stopped-thread guard has no stop token".to_string(),
+            ));
+        };
+        self.controller.detach_stopped_thread(token)
+    }
 }
 
 impl Drop for StoppedThread<'_> {

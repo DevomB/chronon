@@ -19,6 +19,9 @@ page](https://hudson-trading.github.io/chronon/changelog/).
 
 - Correct the Gecko examples and notes that combined `--format gecko` with an
   explicit non-wall `--mode`.
+- On Linux, `--native-only` no longer interrupts threads blocked in a handled
+  system call, avoiding spurious `EINTR`; those samples use a synthetic
+  `syscall:` leaf frame.
 - Preserve the source filename and frame locals in dumps of Python files named `~`.
 - Read sets and frozensets on free-threaded CPython 3.13 when the runtime omits
   the set offsets.

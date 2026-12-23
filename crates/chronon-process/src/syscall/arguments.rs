@@ -146,6 +146,16 @@ fn argument_specs(name: &str) -> &'static [ArgumentSpec] {
     }
 }
 
+pub(super) fn syscall_name(syscall_number: i64) -> Cow<'static, str> {
+    match usize::try_from(syscall_number)
+        .ok()
+        .and_then(syscalls::Sysno::new)
+    {
+        Some(syscall) => Cow::Borrowed(syscall.name()),
+        None => Cow::Owned(format!("unknown syscall {syscall_number}")),
+    }
+}
+
 pub(super) fn format_syscall(
     syscall_number: i64,
     arguments: [u64; 6],

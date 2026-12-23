@@ -92,12 +92,13 @@ pub mod syscall;
 mod types;
 
 pub use chronon_model::{
-    basename_start, unresolved_module_display_name, ActivityRank, EntryFrameState, FrameInfo,
-    FrameList, FrameListIter, FrameRef, HybridFrame, InvalidNativeThreadId, LocationInfo,
-    NativeFrame, NativeFrameKind, NativeFrameResolution, NativeModule, NativeModuleBase,
-    NativeModuleRef, NativeOffsetOrigin, NativeSymbol, NativeSymbolPath, NativeSymbolRef,
-    NativeThreadId, ProfilingMode, RemoteAddress, SourceLocation, StructOffset, ThreadStatus,
-    TraceContext, UnresolvedFrameIdentity, SYNTHETIC_FILENAME,
+    basename_start, blocked_syscall_frame, unresolved_module_display_name, ActivityRank,
+    EntryFrameState, FrameInfo, FrameList, FrameListIter, FrameRef, HybridFrame,
+    InvalidNativeThreadId, LocationInfo, NativeFrame, NativeFrameKind, NativeFrameResolution,
+    NativeModule, NativeModuleBase, NativeModuleRef, NativeOffsetOrigin, NativeSymbol,
+    NativeSymbolPath, NativeSymbolRef, NativeThreadId, ProfilingMode, RemoteAddress,
+    SourceLocation, StructOffset, ThreadStatus, TraceContext, UnresolvedFrameIdentity,
+    SYNTHETIC_FILENAME,
 };
 pub use error::{
     error_chain, is_permission_denied, is_process_gone, is_self_ptrace_denied, os_error_code,

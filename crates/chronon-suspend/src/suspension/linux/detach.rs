@@ -38,6 +38,27 @@ impl ProcessController {
         }
     }
 
+    /// Detach a specific completed stop.
+    ///
+    /// The caller must still own `stopped`. On failure the thread remains
+    /// tracked and stopped so a later cleanup attempt can detach it.
+    pub(crate) fn detach_stopped_thread(&mut self, stopped: ThreadStopped) -> Result<()> {
+        let (tid, reason) = self.stopped_reason(&stopped)?;
+        let signal = match reason {
+            StopReason::Signal(signal) => signal as i32,
+            _ => 0,
+        };
+        if self.detach_with_signal(tid, signal) {
+            Ok(())
+        } else {
+            Err(Error::NativeOperationFailed {
+                operation: "detach thread",
+                target: Some(tid as u64),
+                code: 0,
+            })
+        }
+    }
+
     /// Detach one tracked thread and report whether tracking changed.
     pub(super) fn detach_single_thread(&mut self, tid: i32) -> bool {
         let signal = match self.threads.get(&tid) {

@@ -600,6 +600,14 @@ impl NativeFixture {
     fn pid(&self) -> i32 {
         self.pid
     }
+
+    fn read_stdout_line(&mut self) -> String {
+        let mut line = String::new();
+        self._stdout
+            .read_line(&mut line)
+            .expect("Failed to read line from fixture");
+        line.trim().to_string()
+    }
 }
 
 impl Drop for NativeFixture {
@@ -654,6 +662,55 @@ int main(void) {
     printf("ready\n");
     fflush(stdout);
     compute();
+    return 0;
+}
+"#;
+
+#[cfg(target_os = "linux")]
+const C_BLOCKED_EPOLL: &str = r#"
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdio.h>
+#include <sys/epoll.h>
+#include <time.h>
+
+static long long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+int main(void) {
+    int epfd = epoll_create1(EPOLL_CLOEXEC);
+    if (epfd < 0) {
+        perror("epoll_create1");
+        return 2;
+    }
+
+    printf("ready\n");
+    fflush(stdout);
+
+    struct epoll_event event;
+    long long deadline = now_ms() + 1500;
+    int eintr = 0;
+    int timeouts = 0;
+    while (now_ms() < deadline) {
+        int result = epoll_wait(epfd, &event, 1, 200);
+        if (result < 0) {
+            if (errno == EINTR) {
+                eintr++;
+                continue;
+            }
+            perror("epoll_wait");
+            return 3;
+        }
+        if (result == 0) {
+            timeouts++;
+        }
+    }
+
+    printf("done eintr=%d timeouts=%d\n", eintr, timeouts);
+    fflush(stdout);
     return 0;
 }
 "#;
@@ -713,7 +770,8 @@ int main(void) {
     pthread_create(&t2, NULL, worker_b, NULL);
     printf("ready\n");
     fflush(stdout);
-    pthread_join(t1, NULL);
+    volatile int x = 0;
+    while (keep_running) { x++; }
     return 0;
 }
 "#;
@@ -767,7 +825,8 @@ int main() {
     std::thread t2(w2);
     std::printf("ready\n");
     std::fflush(stdout);
-    t1.join();
+    volatile int x = 0;
+    while (keep_running.load(std::memory_order_relaxed)) { x++; }
     return 0;
 }
 "#;
@@ -821,8 +880,11 @@ fn main() {
         .unwrap();
 
     println!("ready");
-    t1.join().unwrap();
-    t2.join().unwrap();
+    let mut x: u64 = 0;
+    while running.load(Ordering::Relaxed) {
+        x = x.wrapping_add(1);
+        black_box(x);
+    }
 }
 "#;
 
@@ -909,6 +971,55 @@ mod c_frames {
         assert_has_line_numbers(&frames, &["worker_a", "worker_b"]);
         assert_has_source_files(&frames, &["worker_a", "worker_b"]);
         assert_minimum_samples(logical_samples, 1);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod blocked_syscall_leaf {
+    use super::*;
+
+    #[test]
+    fn test_blocked_syscall_thread_is_sampled_without_eintr() {
+        // GIVEN
+        let mut fixture = NativeFixture::spawn_c(C_BLOCKED_EPOLL);
+
+        // WHEN
+        let (frames, samples, logical_samples) =
+            profile_pid_with_mode(fixture.pid(), "1", Some("wall"));
+        let done = fixture.read_stdout_line();
+        let eintr = parse_fixture_counter(&done, "eintr");
+        let timeouts = parse_fixture_counter(&done, "timeouts");
+
+        // THEN
+        assert_eq!(
+            eintr, 0,
+            "blocked thread observed EINTR; fixture output: {done}"
+        );
+        assert!(
+            timeouts >= 1,
+            "fixture never completed an epoll_wait timeout: {done}"
+        );
+        let syscall_frame = frames
+            .iter()
+            .position(|frame| frame.name.contains("syscall: epoll_wait"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing blocked syscall leaf frame; frames: {:?}",
+                    frames.iter().map(|frame| &frame.name).collect::<Vec<_>>()
+                )
+            });
+        assert!(
+            samples.iter().any(|stack| stack.contains(&syscall_frame)),
+            "blocked syscall frame was not present in any sample"
+        );
+        assert_minimum_samples(logical_samples, 1);
+    }
+
+    fn parse_fixture_counter(line: &str, key: &str) -> u64 {
+        let prefix = format!("{key}=");
+        line.split_whitespace()
+            .find_map(|part| part.strip_prefix(&prefix)?.parse().ok())
+            .unwrap_or_else(|| panic!("missing {key} in fixture output: {line}"))
     }
 }
 

@@ -5,6 +5,7 @@ mod error;
 mod resolver;
 mod snapshot;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fs::File;
 
@@ -14,7 +15,7 @@ use rustix::io::Errno;
 
 use crate::{NativeThreadId, Pid};
 
-use arguments::format_syscall;
+use arguments::{format_syscall, syscall_name};
 pub use error::{InspectorInitError, ReadErrorClass, ReadOperation, SyscallReadError};
 pub use resolver::ArgumentResolutionError;
 use resolver::MemoryReader;
@@ -69,6 +70,21 @@ impl SyscallObservation {
     pub fn is_uninterruptible(&self) -> bool {
         self.pre_stop.is_uninterruptible()
     }
+
+    /// Description when this thread can be sampled as a blocked-syscall leaf.
+    #[must_use]
+    pub fn blocked_leaf_description(&self) -> Option<Cow<'_, str>> {
+        if !self.pre_stop.is_leaf_only_candidate() {
+            return None;
+        }
+        if let Some(description) = &self.fallback.description {
+            return Some(Cow::Borrowed(description.as_ref()));
+        }
+        match self.fallback.capture {
+            SyscallCapture::Blocked(snapshot) => Some(syscall_name(snapshot.number)),
+            _ => None,
+        }
+    }
 }
 
 /// Coordinates procfs observations, stopped registers, and argument decoding.
@@ -108,6 +124,15 @@ impl SyscallSampler {
         Some(Self {
             observer,
             inspector,
+        })
+    }
+
+    /// Create a sampler that reads procfs syscall state without decoding arguments.
+    #[must_use]
+    pub fn observer_only(pid: Pid) -> Option<Self> {
+        Some(Self {
+            observer: SyscallObserver::new(pid)?,
+            inspector: None,
         })
     }
 

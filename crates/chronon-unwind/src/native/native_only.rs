@@ -1,8 +1,8 @@
 //! Native-only unwinder for non-Python processes.
 //!
-//! Uses `ProcessController` for seize-once pattern with polling-based
-//! library load notification.
+//! Uses `ProcessController` with polling-based library load notification.
 //! Native-only sampling for live processes and Linux core files.
+//! On Linux, live threads are seized only while a sample is captured.
 #[cfg(target_os = "linux")]
 mod linux_core;
 #[cfg(target_os = "linux")]
@@ -113,6 +113,8 @@ pub struct NativeOnlyUnwinder {
     exit_watcher: Option<chronon_process::state::ProcessExitWatcher>,
     collect_stats: bool,
     process: chronon_process::LinuxProcess,
+    attach: chronon_process::ProcessAttachOptions,
+    exec_identity: Option<chronon_process::state::ProcessImageIdentity>,
     syscall_sampler: Option<chronon_process::syscall::SyscallSampler>,
 
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -121,14 +123,22 @@ pub struct NativeOnlyUnwinder {
     r_debug_retry_deadline: Option<Instant>,
 }
 
+/// One captured Linux thread: either stopped for unwinding or sampled as a leaf.
 #[cfg(target_os = "linux")]
-/// One stopped Linux thread and the native state captured from that stop.
-struct CapturedNativeSample {
-    thread_id: crate::NativeThreadId,
-    state: CapturedState,
-    status: ThreadStatus,
-    stop_id: u64,
-    syscall: Option<chronon_process::syscall::SampledSyscall>,
+#[allow(clippy::large_enum_variant)]
+enum CapturedNativeSample {
+    Stopped {
+        thread_id: crate::NativeThreadId,
+        state: CapturedState,
+        status: ThreadStatus,
+        stop_id: u64,
+        syscall: Option<chronon_process::syscall::SampledSyscall>,
+    },
+    Leaf {
+        thread_id: crate::NativeThreadId,
+        status: ThreadStatus,
+        frame: crate::FrameInfo,
+    },
 }
 
 /// Native-only unwinder for Linux core files, without Python runtime discovery.
@@ -272,6 +282,7 @@ impl NativeOnlyUnwinder {
             }
             self.setup_r_debug_reader();
             self.exec_generation = self.controller.exec_generation();
+            self.exec_identity = None;
         }
         #[cfg(target_os = "macos")]
         {

@@ -16,7 +16,10 @@ mod sample;
 mod stack;
 
 pub use address::{InvalidNativeThreadId, NativeThreadId, RemoteAddress, StructOffset};
-pub use frame::{EntryFrameState, FrameInfo, LocationInfo, SYNTHETIC_FILENAME};
+pub use frame::{
+    blocked_syscall_frame, EntryFrameState, FrameInfo, LocationInfo, MAX_SYSCALL_LABEL_BYTES,
+    SYNTHETIC_FILENAME, SYSCALL_FRAME_PREFIX,
+};
 pub use native::{
     unresolved_module_display_name, NativeFrame, NativeFrameKind, NativeFrameResolution,
     NativeModule, NativeModuleBase, NativeModuleRef, NativeOffsetOrigin, NativeSymbol,

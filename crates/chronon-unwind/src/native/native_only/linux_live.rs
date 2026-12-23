@@ -1,4 +1,8 @@
 //! Live Linux native-only unwinding.
+//!
+//! Threads are seized per sample and detached right after capture. A thread
+//! blocked in a handled syscall produces a leaf sample without entering ptrace,
+//! so idle threads never see `EINTR`.
 
 use super::{
     captured_native_thread_sample, record_stop_time, split_processed_stack, thread_cpu_status,
@@ -35,9 +39,12 @@ impl NativeOnlyUnwinder {
             NativeUnwinder::with_process(process.clone(), None, native.engine, processing)?;
         let capture = LinuxLiveCapture::with_process(process.clone(), native.stack_size.get())
             .with_syscall_capture(capture_syscalls);
-        let syscall_sampler = capture_syscalls
-            .then_some(Pid::from_raw(pid))
-            .and_then(chronon_process::syscall::SyscallSampler::new);
+        let target = Pid::from_raw(pid);
+        let syscall_sampler = if capture_syscalls {
+            chronon_process::syscall::SyscallSampler::new(target)
+        } else {
+            chronon_process::syscall::SyscallSampler::observer_only(target)
+        };
 
         Ok(Self {
             pid,
@@ -51,6 +58,8 @@ impl NativeOnlyUnwinder {
             exit_watcher: ProcessExitWatcher::try_new_or_log(Pid::from_raw(pid)),
             collect_stats,
             process,
+            attach,
+            exec_identity: None,
             syscall_sampler,
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             r_debug_reader: None,
@@ -60,9 +69,22 @@ impl NativeOnlyUnwinder {
     }
 
     pub(super) fn setup_process_controller(&mut self) -> Result<()> {
-        self.controller.seize_all_threads()?;
+        let Some(identity) = self.current_image_identity()? else {
+            return Err(chronon_process::Error::ProcessNotFound { pid: self.pid }.into());
+        };
+        self.exec_identity = Some(identity);
+        let _ = self.controller.enumerate_live_threads()?;
         self.setup_r_debug_reader();
         Ok(())
+    }
+
+    fn current_image_identity(
+        &self,
+    ) -> chronon_process::Result<Option<chronon_process::state::ProcessImageIdentity>> {
+        chronon_process::state::process_image_identity_with_options(
+            Pid::from_raw(self.pid),
+            self.attach,
+        )
     }
 
     pub(super) fn setup_r_debug_reader(&mut self) {
@@ -113,29 +135,61 @@ impl NativeOnlyUnwinder {
     }
 
     fn enumerate_threads(&self) -> Result<Vec<NativeThreadId>> {
-        Ok(self.controller.enumerate_threads()?)
+        Ok(self.controller.enumerate_live_threads()?)
     }
 
-    /// Resume threads whose completed sampling stops have not been released.
+    /// Detach threads whose completed sampling stops have not been released.
     pub fn release_outstanding_stops(&mut self) -> Result<()> {
-        Ok(self.controller.release_outstanding_stops()?)
+        Ok(self.controller.detach_outstanding_stops()?)
     }
 
-    /// Drain every tracked TID and resume any stop owned by this unwinder.
+    /// Drain every tracked TID and detach any stop owned by this unwinder.
     pub fn drain_and_release_outstanding_stops(&mut self) -> Result<()> {
-        Ok(self.controller.drain_and_release_outstanding_stops()?)
+        Ok(self.controller.drain_and_detach_outstanding_stops()?)
     }
 
     fn release_outstanding_stops_after_error(&mut self) {
-        self.controller.release_outstanding_stops_after_error();
+        if let Err(error) = self.controller.drain_and_detach_outstanding_stops() {
+            tracing::warn!(
+                target: "chronon::ptrace::thread",
+                %error,
+                "failed to drain and detach sampling stops after an unwind error"
+            );
+        }
     }
 
-    fn check_exec_transition(&mut self) -> Result<()> {
+    fn check_controller_exec_transition(&mut self) -> Result<()> {
         if self.controller.exec_generation() != self.exec_generation {
-            self.controller.release_outstanding_stops()?;
+            self.controller.drain_and_detach_outstanding_stops()?;
             return Err(crate::Error::ExecTransition);
         }
         Ok(())
+    }
+
+    fn check_exec_transition(&mut self) -> Result<()> {
+        match self.current_image_identity() {
+            Ok(Some(current)) => {
+                if self.exec_identity.as_ref().is_some_and(|initial| {
+                    chronon_process::state::process_image_changed(initial, &current)
+                }) {
+                    self.controller.drain_and_detach_outstanding_stops()?;
+                    return Err(crate::Error::ExecTransition);
+                }
+                if self.exec_identity.is_none() {
+                    self.exec_identity = Some(current);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::trace!(
+                    target: "chronon::unwinder::native",
+                    pid = self.pid,
+                    %error,
+                    "process image identity unavailable"
+                );
+            }
+        }
+        self.check_controller_exec_transition()
     }
 
     /// Refresh process state, stop selected threads, and emit each usable sample.
@@ -192,6 +246,19 @@ impl NativeOnlyUnwinder {
             if !self.controller.has_outstanding_stop(tid) && self.skips_thread(cpu_status) {
                 continue;
             }
+            if !self.controller.has_outstanding_stop(tid) {
+                if let Some(description) = syscall
+                    .as_ref()
+                    .and_then(|observation| observation.blocked_leaf_description())
+                {
+                    captures.push(CapturedNativeSample::Leaf {
+                        thread_id: tid,
+                        status: cpu_status,
+                        frame: chronon_process::blocked_syscall_frame(description.as_ref()),
+                    });
+                    continue;
+                }
+            }
             // Stop thread using ProcessController (PTRACE_INTERRUPT)
             let stop = time_phase!(
                 self.collect_stats,
@@ -207,9 +274,9 @@ impl NativeOnlyUnwinder {
                     }
                 }
             );
-            // Exec can arrive during the stop wait or an ESRCH recovery drain.
-            // Release the stop and discard unprocessed captures before any new capture.
-            self.check_exec_transition()?;
+            // A controller-observed exec releases pending stops immediately.
+            // Untracked image changes are caught before phase 2 discards captures.
+            self.check_controller_exec_transition()?;
             let stopped = match stop {
                 Ok(chronon_suspend::DeferredThreadStop::Stopped(stopped)) => stopped,
                 Ok(chronon_suspend::DeferredThreadStop::Pending(stop_id)) => {
@@ -254,16 +321,16 @@ impl NativeOnlyUnwinder {
                     )
                 })
             });
-            let resume_result = time_phase!(
+            let release_result = time_phase!(
                 self.collect_stats,
                 self.stats.phase_timing.suspend_control,
-                stopped.resume(None)
+                stopped.detach()
             );
             record_stop_time(&mut self.stats, stopped_at);
 
-            match (captured, resume_result) {
+            match (captured, release_result) {
                 (Ok(captured), Ok(())) => {
-                    captures.push(CapturedNativeSample {
+                    captures.push(CapturedNativeSample::Stopped {
                         thread_id: tid,
                         state: captured,
                         status: cpu_status,
@@ -276,7 +343,7 @@ impl NativeOnlyUnwinder {
                         target: "chronon::ptrace::thread",
                         tid = %tid,
                         error = %e,
-                        "failed to resume thread"
+                        "failed to detach thread"
                     );
                 }
                 (Err(error), Ok(_)) => {
@@ -309,57 +376,78 @@ impl NativeOnlyUnwinder {
         self.check_exec_transition()?;
 
         // Phase 2: Unwind + symbolize (all threads running)
-        for CapturedNativeSample {
-            thread_id: tid,
-            state: mut captured,
-            status,
-            stop_id,
-            syscall,
-        } in captures
-        {
-            // Linux CapturedState owns the complete stack snapshot. Resume is
-            // complete before this slower raw frame walk begins.
-            let raw_result = time_phase!(
-                self.collect_stats,
-                self.stats.phase_timing.native_unwind,
-                self.native_unwinder
-                    .unwind_captured_raw(&mut captured)
-                    .map_err(crate::Error::from)
-            );
-            self.capture.recycle(captured);
-            record_native_unwind_outcome(
-                &self.stats.error_stats,
-                self.collect_stats,
-                raw_result.as_ref().map(|stack| stack.stop_reason()),
-            );
-            let (frame_list, raw_native) = match raw_result {
-                Ok(raw_stack) => split_processed_stack(
-                    self.native_unwinder.process_stack(
-                        raw_stack,
-                        self.collect_stats
-                            .then_some(&mut self.stats.phase_timing.symbolization),
-                    ),
-                ),
-                Err(e) => {
-                    tracing::trace!(
-                        target: "chronon::unwinder::native",
-                        tid = %tid,
-                        error = %e,
-                        "unwind failed"
+        for sample in captures {
+            match sample {
+                CapturedNativeSample::Stopped {
+                    thread_id: tid,
+                    state: mut captured,
+                    status,
+                    stop_id,
+                    syscall,
+                } => {
+                    // Linux CapturedState owns the complete stack snapshot. Resume is
+                    // complete before this slower raw frame walk begins.
+                    let raw_result = time_phase!(
+                        self.collect_stats,
+                        self.stats.phase_timing.native_unwind,
+                        self.native_unwinder
+                            .unwind_captured_raw(&mut captured)
+                            .map_err(crate::Error::from)
                     );
-                    (FrameList::default(), None)
+                    self.capture.recycle(captured);
+                    record_native_unwind_outcome(
+                        &self.stats.error_stats,
+                        self.collect_stats,
+                        raw_result.as_ref().map(|stack| stack.stop_reason()),
+                    );
+                    let (frame_list, raw_native) = match raw_result {
+                        Ok(raw_stack) => split_processed_stack(
+                            self.native_unwinder.process_stack(
+                                raw_stack,
+                                self.collect_stats
+                                    .then_some(&mut self.stats.phase_timing.symbolization),
+                            ),
+                        ),
+                        Err(e) => {
+                            tracing::trace!(
+                                target: "chronon::unwinder::native",
+                                tid = %tid,
+                                error = %e,
+                                "unwind failed"
+                            );
+                            (FrameList::default(), None)
+                        }
+                    };
+                    if let Err(error) = callback(captured_native_thread_sample(
+                        tid,
+                        &frame_list,
+                        status,
+                        raw_native,
+                        ThreadStopState::Completed(stop_id),
+                        syscall.as_ref(),
+                    )) {
+                        self.release_outstanding_stops_after_error();
+                        return Err(error);
+                    }
                 }
-            };
-            if let Err(error) = callback(captured_native_thread_sample(
-                tid,
-                &frame_list,
-                status,
-                raw_native,
-                ThreadStopState::Completed(stop_id),
-                syscall.as_ref(),
-            )) {
-                self.release_outstanding_stops_after_error();
-                return Err(error);
+                CapturedNativeSample::Leaf {
+                    thread_id: tid,
+                    status,
+                    frame,
+                } => {
+                    let frames = FrameList::owned(vec![frame]);
+                    if let Err(error) = callback(captured_native_thread_sample(
+                        tid,
+                        &frames,
+                        status,
+                        None,
+                        ThreadStopState::None,
+                        None,
+                    )) {
+                        self.release_outstanding_stops_after_error();
+                        return Err(error);
+                    }
+                }
             }
         }
 

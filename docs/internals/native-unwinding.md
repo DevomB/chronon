@@ -203,6 +203,16 @@ For native capture, Chronon briefly stops the target thread.
 It reads a consistent snapshot of the registers and stack, then resumes the thread.
 This is the stop-read-resume cycle.
 
+!!! note "Linux native-only leaf samples"
+    On Linux, `--native-only` samples a thread that is asleep in a handled
+    system call with a synthetic depth-1 `syscall:` leaf frame instead of
+    stopping it. It seizes and detaches sampled threads per sample rather than
+    leaving them attached between ticks, so shutdown does not interrupt a
+    sleeping thread. The `/proc/<pid>/task/<tid>/syscall` record identifies the
+    blocked system call without `PTRACE_INTERRUPT`, so the thread does not
+    receive spurious `EINTR`. The stack is intentionally not unwound; other
+    threads still use the stop-read-resume cycle.
+
 ---
 
 ## Controlling the target process
@@ -215,13 +225,14 @@ A shorter suspension reduces the effect on the target.
 ### On Linux: ptrace
 
 On Linux, process control uses the **ptrace** system call. Chronon uses a
-pattern called **seize-once** that is designed for profilers rather than
-interactive debuggers:
+ptrace pattern designed for profilers rather than interactive debuggers:
 
 **1. Seize the threads.**
 
-When native profiling starts, Chronon calls `ptrace(PTRACE_SEIZE)` on each
-thread in the target process. This establishes the ptrace relationship while the thread remains active. The target keeps running normally.
+When native profiling starts, Chronon discovers live tasks from
+`/proc/<pid>/task`. In `--native-only` mode it calls `ptrace(PTRACE_SEIZE)`
+on demand for each sampled thread and detaches it after capture; other native
+profilers keep the ptrace relationship between samples. The target keeps running normally.
 
 !!! info "Why seize instead of attach?"
     The older `PTRACE_ATTACH` sends a `SIGSTOP` to the target, which is
@@ -231,9 +242,11 @@ thread in the target process. This establishes the ptrace relationship while the
 
 **2. Stop a thread when a sample is needed.**
 
-For each sample, Chronon calls `ptrace(PTRACE_INTERRUPT)` on the thread.
+For each sample that needs a native stack, Chronon calls
+`ptrace(PTRACE_INTERRUPT)` on the thread.
 This is a lightweight stop: the thread halts without a signal.
 The profiler waits (up to 250 ms) for the stop to take effect.
+Threads sampled with a blocked-syscall leaf frame are not interrupted.
 
 **3. Read the thread's state.**
 
@@ -242,17 +255,21 @@ memory (described in the next sections).
 
 **4. Resume the thread.**
 
-`ptrace(PTRACE_CONT)` resumes the thread.
-Chronon preserves pending signals, such as a `SIGSTOP` from another process.
-It delivers signals when the thread resumes.
+In `--native-only` mode, Chronon detaches the thread with `PTRACE_DETACH` so it
+is not left seized between samples. Other native modes call
+`ptrace(PTRACE_CONT)` and keep the thread seized. Chronon preserves pending
+signals, such as a `SIGSTOP` from another process, and delivers them when the
+thread resumes.
 
 !!! tip "Group stops"
     A thread can enter a group stop after signals such as `SIGSTOP` or `SIGTSTP`.
     `PTRACE_CONT` can resume it incorrectly.
     Chronon uses `PTRACE_LISTEN` to preserve the group stop.
 
-**Thread discovery.** Chronon first seizes the leader, then lists the other tasks in `/proc/<pid>/task/`.
-During capture, it rescans that directory at most once every 10 ms and seizes new thread IDs.
+**Thread discovery.** Chronon lists live tasks in `/proc/<pid>/task/` for each
+sample. In `--native-only` mode threads are seized only when they are going to
+be stopped and are detached after capture; other native profilers rescan that
+directory at most once every 10 ms to seize new thread IDs.
 Each scan sees only the threads present at that instant.
 Detach disables discovery before it releases tracees and keeps discovery disabled.
 

@@ -326,6 +326,32 @@ impl ProcessController {
             .collect()
     }
 
+    /// Enumerate live task IDs without seizing the process.
+    ///
+    /// # Errors
+    /// Returns an error if `/proc/<pid>/task` cannot be read or is empty.
+    pub fn enumerate_live_threads(&self) -> Result<Vec<NativeThreadId>> {
+        let path = format!("/proc/{}/task", self.pid);
+        let entries = std::fs::read_dir(&path)
+            .map_err(|error| map_proc_task_read_error(self.pid, &path, error))?;
+        let mut tids = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| map_proc_task_read_error(self.pid, &path, error))?;
+            let file_name = entry.file_name();
+            let Some(tid) = file_name.to_str().and_then(|name| name.parse::<i32>().ok()) else {
+                continue;
+            };
+            tids.push(tid);
+        }
+        tids.sort_unstable();
+        if tids.is_empty() {
+            return Err(chronon_process::Error::ProcessNotFound { pid: self.pid }.into());
+        }
+        tids.into_iter()
+            .map(|tid| NativeThreadId::try_from(tid).map_err(Into::into))
+            .collect()
+    }
+
     /// Seize every current thread and add it to the controller.
     ///
     /// Thread creation can race with this scan. Later sampling calls scan
@@ -580,6 +606,24 @@ impl ProcessController {
     ///
     /// This never sends a new `PTRACE_INTERRUPT`.
     pub fn release_outstanding_stops(&mut self) -> Result<()> {
+        self.finish_outstanding_stops(DEFERRED_STOP_WAIT_TIMEOUT, |controller, stopped| {
+            controller.continue_thread(stopped, None)
+        })
+    }
+
+    /// Detach completed stops without waiting for pending ones.
+    ///
+    /// Pending stops stay tracked until a later drain or shutdown detach
+    /// completes them.
+    pub fn detach_outstanding_stops(&mut self) -> Result<()> {
+        self.finish_outstanding_stops(Duration::ZERO, Self::detach_stopped_thread)
+    }
+
+    fn finish_outstanding_stops(
+        &mut self,
+        timeout: Duration,
+        mut finish: impl FnMut(&mut Self, ThreadStopped) -> Result<()>,
+    ) -> Result<()> {
         let mut first_error = None;
         let tids: Vec<_> = self
             .threads
@@ -599,9 +643,9 @@ impl ProcessController {
             if !self.has_outstanding_stop(native_tid) {
                 continue;
             }
-            match self.stop_thread_deferred(native_tid) {
+            match self.stop_thread_deferred_with_timeout(native_tid, timeout) {
                 Ok(DeferredThreadStop::Stopped(stopped)) => {
-                    if let Err(error) = self.continue_thread(stopped, None) {
+                    if let Err(error) = finish(self, stopped) {
                         first_error.get_or_insert(error);
                     }
                 }
@@ -612,6 +656,13 @@ impl ProcessController {
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    /// Poll tracked TIDs, then detach outstanding stops.
+    ///
+    /// Both phases run even if draining fails.
+    pub fn drain_and_detach_outstanding_stops(&mut self) -> Result<()> {
+        self.drain_then(Self::detach_outstanding_stops)
     }
 
     /// Poll every tracked TID, then release outstanding stops without waiting.
@@ -625,9 +676,13 @@ impl ProcessController {
     /// a new interrupt. Delayed stops can remain pending after this pass and
     /// must be handled by later cleanup or detach attempts.
     pub fn drain_and_release_outstanding_stops(&mut self) -> Result<()> {
+        self.drain_then(Self::release_outstanding_stops)
+    }
+
+    fn drain_then(&mut self, finish: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let drain_error = self.drain_events_internal().err();
-        let release_error = self.release_outstanding_stops().err();
-        drain_error.or(release_error).map_or(Ok(()), Err)
+        let finish_error = finish(self).err();
+        drain_error.or(finish_error).map_or(Ok(()), Err)
     }
 
     /// Run [`Self::drain_and_release_outstanding_stops`] after a failed sample.
@@ -644,6 +699,26 @@ impl ProcessController {
         }
     }
 
+    fn stopped_reason(&self, stopped: &ThreadStopped) -> Result<(i32, StopReason)> {
+        if !stopped.belongs_to(self.controller_id) {
+            return Err(Error::StaleThreadStopToken {
+                tid: stopped.tid().as_u64(),
+            });
+        }
+        let native_tid = stopped.tid();
+        let tid = i32::try_from(native_tid.as_u64()).map_err(|_| Error::InvalidNativeThreadId {
+            tid: i128::from(native_tid.as_u64()),
+        })?;
+        match self.threads.get(&tid) {
+            Some(ThreadState::Stopped { reason, generation })
+                if *generation == stopped.generation() =>
+            {
+                Ok((tid, *reason))
+            }
+            _ => Err(Error::StaleThreadStopToken { tid: tid as u64 }),
+        }
+    }
+
     /// Resume a thread previously stopped by this controller.
     ///
     /// Pass `None` to re-deliver the signal that caused a
@@ -654,27 +729,10 @@ impl ProcessController {
         stopped: ThreadStopped,
         signal: Option<Signal>,
     ) -> Result<()> {
-        if !stopped.belongs_to(self.controller_id) {
-            return Err(Error::StaleThreadStopToken {
-                tid: stopped.tid().as_u64(),
-            });
-        }
         let native_tid = stopped.tid();
-        let tid = i32::try_from(native_tid.as_u64()).map_err(|_| Error::InvalidNativeThreadId {
-            tid: i128::from(native_tid.as_u64()),
-        })?;
         let generation = stopped.generation();
+        let (tid, reason) = self.stopped_reason(&stopped)?;
         let nix_tid = Pid::from_raw(tid);
-
-        let reason = match self.threads.get(&tid) {
-            Some(ThreadState::Stopped {
-                reason,
-                generation: current_generation,
-            }) if *current_generation == generation => *reason,
-            _ => {
-                return Err(Error::StaleThreadStopToken { tid: tid as u64 });
-            }
-        };
 
         let resume_result = if matches!(reason, StopReason::GroupStop) {
             // PTRACE_LISTEN keeps a group-stopped tracee from executing while it

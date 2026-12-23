@@ -95,6 +95,12 @@ impl PreStopObservation {
     }
 
     #[must_use]
+    pub(super) fn is_leaf_only_candidate(self) -> bool {
+        matches!(self.linux_state, Some(b'S' | b'D' | b'P'))
+            && matches!(self.syscall, SyscallCapture::Blocked(_))
+    }
+
+    #[must_use]
     pub(super) fn without_ptrace(self) -> SyscallCapture {
         match self.cpu_state() {
             crate::state::CpuState::Running => SyscallCapture::Running,
@@ -894,5 +900,35 @@ mod tests {
         // THEN
         assert!(d_state);
         assert!(!parked_state);
+    }
+
+    #[test]
+    fn recognizes_blocked_syscall_leaf_candidates() {
+        // GIVEN
+        let blocked = blocked_at(libc::SYS_read, [1; 6], 0);
+        let cases = [
+            (blocked, Some(b'S'), true),
+            (blocked, Some(b'D'), true),
+            (blocked, Some(b'P'), true),
+            (blocked, Some(b'R'), false),
+            (blocked, Some(b'T'), false),
+            (blocked, None, false),
+            (SyscallCapture::Running, Some(b'S'), false),
+            (SyscallCapture::OutsideSyscall, Some(b'S'), false),
+            (SyscallCapture::Unavailable, Some(b'S'), false),
+        ];
+
+        // WHEN
+        let results = cases.map(|(syscall, state, expected)| {
+            (
+                expected,
+                observation(syscall, state).is_leaf_only_candidate(),
+            )
+        });
+
+        // THEN
+        for (expected, actual) in results {
+            assert_eq!(actual, expected);
+        }
     }
 }
