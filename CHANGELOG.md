@@ -22,6 +22,8 @@ page](https://hudson-trading.github.io/chronon/changelog/).
 - Preserve the source filename and frame locals in dumps of Python files named `~`.
 - Read sets and frozensets on free-threaded CPython 3.13 when the runtime omits
   the set offsets.
+- Refuse a `--control` path that names an existing file instead of deleting it.
+  Only a stale FIFO or socket is replaced.
 
 ## 0.17.1 - 2026-11-26
 

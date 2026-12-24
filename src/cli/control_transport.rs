@@ -107,16 +107,7 @@ impl ControlChannel {
     fn new(transport: Transport, mode: Option<u32>) -> io::Result<Self> {
         match transport {
             Transport::UnixSocket(path) => {
-                // Remove stale socket if it exists.
-                if path.exists() {
-                    std::fs::remove_file(&path).map_err(|error| {
-                        contextual_io_error(
-                            error,
-                            format!("failed to remove stale socket {}", path.display()),
-                        )
-                    })?;
-                }
-
+                remove_stale_endpoint(&path)?;
                 let listener = bind_unix_listener(&path, mode)?;
 
                 Ok(Self {
@@ -370,6 +361,25 @@ fn write_response(stream: &mut std::os::unix::net::UnixStream, response: &str) -
 
 pub(crate) use crate::profiler::run::control::ParseSessionCommandError as ParseControlCommandError;
 
+fn remove_stale_endpoint(path: &Path) -> io::Result<()> {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    let file_type = metadata.file_type();
+    if !file_type.is_fifo() && !file_type.is_socket() {
+        return Err(contextual_io_error(
+            io::Error::new(io::ErrorKind::AlreadyExists, "not a FIFO or socket"),
+            format!("refusing to replace {}", path.display()),
+        ));
+    }
+    std::fs::remove_file(path).map_err(|error| {
+        contextual_io_error(
+            error,
+            format!("failed to remove stale control endpoint {}", path.display()),
+        )
+    })
+}
+
 fn bind_unix_listener(path: &Path, mode: Option<u32>) -> io::Result<UnixListener> {
     let socket = socket(
         AddressFamily::Unix,
@@ -426,15 +436,7 @@ fn chmod_nofollow(path: &Path, mode: Mode) -> io::Result<()> {
 
 /// Create and open a FIFO, removing it if initialization fails.
 fn create_fifo(path: &Path, mode: Option<u32>) -> io::Result<std::fs::File> {
-    // Remove stale FIFO if it exists.
-    if path.exists() {
-        std::fs::remove_file(path).map_err(|error| {
-            contextual_io_error(
-                error,
-                format!("failed to remove stale FIFO {}", path.display()),
-            )
-        })?;
-    }
+    remove_stale_endpoint(path)?;
 
     // Keep the FIFO owner-only until the explicit mode is applied.
     let mode_bits = mode.map_or(FIFO_MODE_BITS, |_| FIFO_PRIVATE_MODE_BITS);
@@ -634,6 +636,40 @@ mod tests {
             );
             drop(channel);
             assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    fn control_setup_keeps_existing_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("notes");
+        let link = temp.path().join("link");
+        std::fs::write(&file, "notes").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        for path in [&file, &link] {
+            for prefix in ["unix:", "fifo:"] {
+                let spec = format!("{prefix}{}", path.display());
+                let error = match parse_control_spec(&spec, None) {
+                    Err(error) => error,
+                    Ok(_) => panic!("{spec} replaced an existing file"),
+                };
+                assert_eq!(error.kind(), io::ErrorKind::AlreadyExists, "{spec}");
+            }
+        }
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "notes");
+    }
+
+    #[test]
+    fn control_setup_replaces_stale_endpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("control");
+        for prefix in ["unix:", "fifo:"] {
+            let spec = format!("{prefix}{}", path.display());
+            drop(UnixListener::bind(&path).unwrap());
+            drop(parse_control_spec(&spec, None).unwrap());
+            mkfifo(&path, Mode::from_bits_truncate(0o600)).unwrap();
+            drop(parse_control_spec(&spec, None).unwrap());
         }
     }
 
