@@ -188,7 +188,7 @@ Frames are ordered innermost (leaf) first: `frames[0]` is the function
 that executed at capture time. The last frame is the entry point.
 Each `Sample` also carries thread state flags (`has_gil`, `on_cpu`,
 `gil_requested`, `has_exception`, `in_gc`) that tell you exactly what
-the thread's activity at capture time.
+was the thread's activity at capture time.
 
 
 ## Find where time goes
