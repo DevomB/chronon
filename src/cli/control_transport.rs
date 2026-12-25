@@ -60,6 +60,7 @@ enum Transport {
 /// # Errors
 ///
 /// Returns an I/O error when the endpoint cannot be created or configured.
+/// An existing regular file or symlink is left in place and returns `AlreadyExists`.
 pub(crate) fn parse_control_spec(spec: &str, mode: Option<u32>) -> io::Result<ControlChannel> {
     let (transport, path) = if let Some(rest) = spec.strip_prefix("unix:") {
         (Transport::UnixSocket(PathBuf::from(rest)), rest)
@@ -107,16 +108,7 @@ impl ControlChannel {
     fn new(transport: Transport, mode: Option<u32>) -> io::Result<Self> {
         match transport {
             Transport::UnixSocket(path) => {
-                // Remove stale socket if it exists.
-                if path.exists() {
-                    std::fs::remove_file(&path).map_err(|error| {
-                        contextual_io_error(
-                            error,
-                            format!("failed to remove stale socket {}", path.display()),
-                        )
-                    })?;
-                }
-
+                remove_control_endpoint(&path)?;
                 let listener = bind_unix_listener(&path, mode)?;
 
                 Ok(Self {
@@ -278,7 +270,7 @@ fn write_response_best_effort(
 
 impl Drop for ControlChannel {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.cleanup_path);
+        let _ = remove_control_endpoint(&self.cleanup_path);
     }
 }
 
@@ -370,6 +362,32 @@ fn write_response(stream: &mut std::os::unix::net::UnixStream, response: &str) -
 
 pub(crate) use crate::profiler::run::control::ParseSessionCommandError as ParseControlCommandError;
 
+fn remove_control_endpoint(path: &Path) -> io::Result<()> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(contextual_io_error(
+                error,
+                format!("failed to inspect control endpoint {}", path.display()),
+            ));
+        }
+    };
+    let file_type = metadata.file_type();
+    if !file_type.is_fifo() && !file_type.is_socket() {
+        return Err(contextual_io_error(
+            io::Error::new(io::ErrorKind::AlreadyExists, "not a FIFO or socket"),
+            format!("refusing to replace {}", path.display()),
+        ));
+    }
+    std::fs::remove_file(path).map_err(|error| {
+        contextual_io_error(
+            error,
+            format!("failed to remove control endpoint {}", path.display()),
+        )
+    })
+}
+
 fn bind_unix_listener(path: &Path, mode: Option<u32>) -> io::Result<UnixListener> {
     let socket = socket(
         AddressFamily::Unix,
@@ -406,7 +424,7 @@ fn bind_unix_listener(path: &Path, mode: Option<u32>) -> io::Result<UnixListener
         Ok(listener)
     };
     finish().inspect_err(|_| {
-        let _ = std::fs::remove_file(path);
+        let _ = remove_control_endpoint(path);
     })
 }
 
@@ -426,15 +444,7 @@ fn chmod_nofollow(path: &Path, mode: Mode) -> io::Result<()> {
 
 /// Create and open a FIFO, removing it if initialization fails.
 fn create_fifo(path: &Path, mode: Option<u32>) -> io::Result<std::fs::File> {
-    // Remove stale FIFO if it exists.
-    if path.exists() {
-        std::fs::remove_file(path).map_err(|error| {
-            contextual_io_error(
-                error,
-                format!("failed to remove stale FIFO {}", path.display()),
-            )
-        })?;
-    }
+    remove_control_endpoint(path)?;
 
     // Keep the FIFO owner-only until the explicit mode is applied.
     let mode_bits = mode.map_or(FIFO_MODE_BITS, |_| FIFO_PRIVATE_MODE_BITS);
@@ -467,7 +477,7 @@ fn create_fifo(path: &Path, mode: Option<u32>) -> io::Result<std::fs::File> {
         Ok(file)
     };
     finish().inspect_err(|_| {
-        let _ = std::fs::remove_file(path);
+        let _ = remove_control_endpoint(path);
     })
 }
 
@@ -634,6 +644,55 @@ mod tests {
             );
             drop(channel);
             assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    fn control_setup_keeps_existing_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("notes");
+        let link = temp.path().join("link");
+        std::fs::write(&file, "notes").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        for path in [&file, &link] {
+            for prefix in ["unix:", "fifo:", ""] {
+                let spec = format!("{prefix}{}", path.display());
+                let error = match parse_control_spec(&spec, None) {
+                    Err(error) => error,
+                    Ok(_) => panic!("{spec} replaced an existing file"),
+                };
+                assert_eq!(error.kind(), io::ErrorKind::AlreadyExists, "{spec}");
+            }
+        }
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "notes");
+    }
+
+    #[test]
+    fn control_setup_replaces_existing_endpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("control");
+        for prefix in ["unix:", "fifo:", ""] {
+            let spec = format!("{prefix}{}", path.display());
+            drop(UnixListener::bind(&path).unwrap());
+            drop(parse_control_spec(&spec, None).unwrap());
+            mkfifo(&path, Mode::from_bits_truncate(0o600)).unwrap();
+            drop(parse_control_spec(&spec, None).unwrap());
+        }
+    }
+
+    #[test]
+    fn control_cleanup_keeps_replacement_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("control");
+        for prefix in ["unix:", "fifo:", ""] {
+            let spec = format!("{prefix}{}", path.display());
+            let channel = parse_control_spec(&spec, None).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            std::fs::write(&path, "notes").unwrap();
+            drop(channel);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "notes", "{spec}");
+            std::fs::remove_file(&path).unwrap();
         }
     }
 

@@ -27,6 +27,8 @@ page](https://hudson-trading.github.io/chronon/changelog/).
 - Preserve the source filename and frame locals in dumps of Python files named `~`.
 - Read sets and frozensets on free-threaded CPython 3.13 when the runtime omits
   the set offsets.
+- Preserve a regular file or symlink at a `--control` path. Existing FIFOs and
+  sockets can be replaced.
 - `chronon run --subprocesses` profiles child processes on Linux when
   `ptrace_scope` is 1, the default on Ubuntu. Every child failed with
   `attach failed: permission denied`. `--blocking`, `--native`, `--native-only`,
