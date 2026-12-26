@@ -42,6 +42,7 @@ page](https://hudson-trading.github.io/chronon/changelog/).
 - Preserve the source filename and frame locals in dumps of Python files named `~`.
 - Read sets and frozensets on free-threaded CPython 3.13 when the runtime omits
   the set offsets.
+- `chronon-query diff` rounds `delta_percent_points` to two decimal places.
 - Preserve a regular file or symlink at a `--control` path. Existing FIFOs and
   sockets can be replaced.
 - `chronon run --subprocesses` profiles child processes on Linux when

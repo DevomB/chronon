@@ -1582,6 +1582,47 @@ mod tests {
     }
 
     #[test]
+    fn diff_rounds_percentage_point_deltas() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let profile = temp.path().join("diff-rounding.bin");
+        let mut writer = new_test_writer(&profile)?;
+        for (offset, function) in [
+            (0, "shared"),
+            (1_000, "a_only"),
+            (2_000, "a_only"),
+            (3_000, "shared"),
+            (4_000, "b_only"),
+            (5_000, "b_only"),
+            (6_000, "b_only"),
+        ] {
+            write_sample(
+                &mut writer,
+                11,
+                1_000_000 + offset,
+                ThreadStatus::ON_CPU,
+                &[("app.py", function, 1)],
+            )?;
+        }
+        finish_test_writer(writer)?;
+
+        let response = diff(
+            &profile,
+            &TimeRange::new(0, 3_000)?,
+            &TimeRange::new(3_000, 7_000)?,
+            None,
+            limit(10),
+        )?;
+        let shared = response["rows"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["frame"]["function"] == "shared"))
+            .ok_or_else(|| anyhow!("missing shared frame from diff"))?;
+        assert_eq!(shared["a_percent"], 33.33);
+        assert_eq!(shared["b_percent"], 25.0);
+        assert_eq!(shared["delta_percent_points"], -8.33);
+        Ok(())
+    }
+
+    #[test]
     fn summary_counts_all_thread_streams_and_uses_numbers() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let profile = temp.path().join("threads.bin");
