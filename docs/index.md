@@ -29,7 +29,7 @@ hide:
 [Get Started](guide/tutorial.md){ .md-button .md-button--primary }
 
 ```bash
-pip install chronon-profiler
+uv tool install chronon-profiler
 ```
 
 </div>

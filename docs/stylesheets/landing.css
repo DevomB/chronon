@@ -407,7 +407,7 @@ body:has(.hero) :is(.md-footer, .md-top),
   }
   .md-typeset .hero-actions > :is(p, .highlight) {
     width: 100%;
-    max-width: 17rem;
+    max-width: 19rem;
   }
   .md-typeset .hero .md-button {
     width: 100%;
@@ -415,7 +415,8 @@ body:has(.hero) :is(.md-footer, .md-top),
   }
   .md-typeset .hero .highlight > pre {
     min-height: 2.6rem;
-    font-size: min(.74rem, 3.9vw);
+    /* Keep the install command clear of the prompt and copy button. */
+    font-size: min(.74rem, (100vw - 6rem) / 20);
   }
   .md-typeset .hero .highlight > pre::before {
     margin-left: .8rem;
@@ -487,7 +488,7 @@ body:has(.hero) :is(.md-footer, .md-top),
     margin-left: .7rem;
   }
   .md-typeset .hero .highlight code {
-    padding: 0 2.3rem 0 .4rem;
+    padding: 0 2.6rem 0 .4rem;
   }
 }
 

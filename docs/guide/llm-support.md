@@ -12,8 +12,16 @@ You can also run those commands directly from a terminal.
 
 ## Install the query tool
 
-[Install Chronon](tutorial.md#installation) from a Python wheel, a prebuilt
-archive, or Cargo. All three include `chronon-query` alongside `chronon`.
+Use [uv](https://docs.astral.sh/uv/getting-started/installation/) to install
+both `chronon` and `chronon-query` for your agent.
+
+```bash
+uv tool install chronon-profiler
+```
+
+The [installation guide](https://github.com/hudson-trading/chronon#installation)
+also covers prebuilt archives and Cargo. If your release lacks `chronon-query`,
+[build from source](https://github.com/hudson-trading/chronon#build-from-source).
 If you installed the old standalone crate with Cargo, run
 `cargo uninstall chronon-query` before you install `chronon-profiler` with Cargo.
 

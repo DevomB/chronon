@@ -31,23 +31,30 @@ Rust frames in the same flamegraph.
 
 ## Installation
 
-Each installation includes `chronon` to record profiles and `chronon-query`
-to read binary profiles and return JSON.
-
-For the **command-line tools and Python API**, install [`chronon-profiler` from PyPI](https://pypi.org/project/chronon-profiler/)
-in your Python environment.
+To use the **command-line tools** across projects, install
+[`chronon-profiler` from PyPI](https://pypi.org/project/chronon-profiler/)
+with [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
-python3 -m pip install chronon-profiler
+uv tool install chronon-profiler
 chronon --version
-chronon-query --version
 ```
 
-Use `import chronon` in Python. For Jupyter support, use
-`python3 -m pip install "chronon-profiler[jupyter]"`.
+If your shell cannot find `chronon`, run `uv tool update-shell` and open a new terminal.
 
-For the **command-line tools only**, [download an archive](#supported-platforms) or install them
-from [crates.io](https://crates.io/crates/chronon-profiler) with Cargo.
+To use the **Python API and command-line tools** in a uv project, run these
+commands in the project directory.
+
+```bash
+uv add chronon-profiler
+source .venv/bin/activate
+```
+
+Use `import chronon` in Python. For Jupyter support, run
+`uv add "chronon-profiler[jupyter]"`.
+
+You can also [download an archive](#supported-platforms) or install the
+command-line tools from [crates.io](https://crates.io/crates/chronon-profiler) with Cargo.
 If you installed the old standalone `chronon-query` crate, run
 `cargo uninstall chronon-query` first.
 
@@ -55,7 +62,8 @@ If you installed the old standalone `chronon-query` crate, run
 cargo install --locked chronon-profiler
 ```
 
-To use the latest code on `main`, [build from source](#build-from-source).
+Use `chronon` to record profiles and `chronon-query` to read binary profiles as JSON.
+If your release lacks `chronon-query`, [build from source](#build-from-source).
 
 ## Supported platforms
 

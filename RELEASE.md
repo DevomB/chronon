@@ -91,7 +91,7 @@ Use notices from the wheel's Rust toolchain if it differs from the CLI release t
 `uv build` creates an sdist and builds the complete wheel from that archive.
 For a faster local wheel build, use `uv build --wheel -C 'build-args=--profile dev'`.
 Editable installation also includes both commands.
-Direct `maturin build` bypasses the combined backend. Use `uv build` or `pip wheel` instead.
+Direct `maturin build` bypasses the combined backend.
 
 Push a candidate branch with the prefix `release-ci-test/`, or manually run
 **Release** with tag `dry-run`. Neither path publishes packages.
