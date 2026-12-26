@@ -2,40 +2,41 @@
 
 Use an LLM agent to analyze Chronon binary profiles with `chronon-query`.
 The tool returns JSON with limits on rows and output size.
-The bundled `chronon-query-profile` skill teaches the agent to find hot frames,
+The optional `chronon-query-profile` skill teaches the agent to find hot frames,
 inspect call paths, and support its conclusions with query results.
 
 This guide covers installation, an example capture, and a first analysis request.
 The later sections explain the commands that the agent uses.
 You can also run those commands directly from a terminal.
 
-!!! note "Experimental, source installation only"
+!!! note "Experimental"
 
-    `chronon-query` is a separate executable. Python wheels, the
-    `chronon-profiler` Cargo package, and prebuilt CLI archives do not include it.
-    Commands and JSON fields can change between revisions.
+    Query commands and JSON fields can change between releases.
 
 
 ## Install the query tool
 
-You need a Rust toolchain, a C compiler, and the `chronon` CLI.
-See [Installation](tutorial.md#installation) for the CLI.
+[Install Chronon](tutorial.md#installation) from a Python wheel, a prebuilt
+archive, or Cargo. All three include `chronon-query` alongside `chronon`.
+If you installed the old standalone crate with Cargo, run
+`cargo uninstall chronon-query` before you install `chronon-profiler` with Cargo.
 
-Install the query tool from source:
+Check that both commands report the same version.
 
 ```bash
-git clone https://github.com/hudson-trading/chronon.git
-cd chronon
-cargo install --locked --path crates/chronon-query
-chronon-query --help
+chronon --version
+chronon-query --version
 ```
+
+To install only the query tool from a source checkout, run
+`cargo install --locked --path . --no-default-features --features query`.
 
 
 ## Install the agent skill
 
-The source checkout contains the skill at
-`crates/chronon-query/skills/chronon-query-profile/SKILL.md`.
-The skill is a separate installation from the `chronon-query` executable.
+The agent skill is optional. Download
+[`SKILL.md`](https://github.com/hudson-trading/chronon/blob/main/skills/chronon-query-profile/SKILL.md)
+or use the copy in the Chronon source checkout.
 
 From the Chronon checkout, copy the skill into your agent's personal skill directory:
 
@@ -43,7 +44,7 @@ From the Chronon checkout, copy the skill into your agent's personal skill direc
 
     ```bash
     mkdir -p "$HOME/.agents/skills/chronon-query-profile"
-    cp crates/chronon-query/skills/chronon-query-profile/SKILL.md \
+    cp skills/chronon-query-profile/SKILL.md \
       "$HOME/.agents/skills/chronon-query-profile/SKILL.md"
     ```
 
@@ -51,7 +52,7 @@ From the Chronon checkout, copy the skill into your agent's personal skill direc
 
     ```bash
     mkdir -p "$HOME/.claude/skills/chronon-query-profile"
-    cp crates/chronon-query/skills/chronon-query-profile/SKILL.md \
+    cp skills/chronon-query-profile/SKILL.md \
       "$HOME/.claude/skills/chronon-query-profile/SKILL.md"
     ```
 

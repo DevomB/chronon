@@ -433,7 +433,9 @@ dependencies = [
 name = "chronon-profiler"
 version = "0.17.1"
 dependencies = [
+ "anyhow",
  "chronon-formats",
+ "chronon-model",
  "chronon-native-engine",
  "chronon-perf",
  "chronon-process",
@@ -454,6 +456,7 @@ dependencies = [
  "mimalloc",
  "nix 0.32.0",
  "perfetto_protos",
+ "rusqlite",
  "rustc-hash",
  "rustix 1.1.6",
  "scopeguard",
@@ -500,22 +503,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-error",
-]
-
-[[package]]
-name = "chronon-query"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chronon-formats",
- "chronon-model",
- "clap",
- "rusqlite",
- "rustc-hash",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
 ]
 
 [[package]]

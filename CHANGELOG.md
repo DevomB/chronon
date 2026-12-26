@@ -11,6 +11,9 @@ page](https://hudson-trading.github.io/chronon/changelog/).
 
 ### Added
 
+- Python wheels, prebuilt archives, and `cargo install chronon-profiler` now
+  include `chronon-query`. Run `chronon-query summary profile.bin` to get a
+  JSON summary of a binary profile.
 - Add OpenTelemetry span labels to Pyroscope samples for Linux targets that use ARM64 glibc, ARM64 musl, or x86-64 musl.
 - `chronon dump --json` writes the dump as one JSON object per process. The
   output includes the structured values that `--locals` reads.

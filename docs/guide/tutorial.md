@@ -14,7 +14,7 @@ Start here if you are new to Chronon.
 
 ## Installation
 
-Install the CLI and Python API into your Python environment:
+Install the command-line tools and Python API into your Python environment:
 
 ```bash
 python3 -m pip install chronon-profiler
@@ -27,7 +27,7 @@ Package installation requires a published release in your package index.
 For an unreleased checkout, follow the
 [source build instructions](https://github.com/hudson-trading/chronon#build-from-source).
 
-If you only need the CLI, you can install it with Cargo:
+To install only the command-line tools, use Cargo:
 
 ```bash
 cargo install --locked chronon-profiler
@@ -39,13 +39,13 @@ Release archives support x86-64 and Arm64 Linux and Apple Silicon macOS.
 For source builds and platform requirements, see the
 [project README](https://github.com/hudson-trading/chronon#installation).
 
+All three methods include `chronon` and [`chronon-query`](llm-support.md).
 Verify the installation:
 
 ```bash
 chronon --help
+chronon-query --help
 ```
-
-The help text confirms that the CLI is available.
 
 
 ## Your first profile
