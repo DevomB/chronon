@@ -192,10 +192,9 @@ page](https://hudson-trading.github.io/chronon/changelog/).
   functions from supported runtimes, including Numba code compiled with
   `NUMBA_DEBUGINFO=1`. Perf recordings and core-file dumps can also recover
   these frames when the required debug information is available.
-- An experimental interface lets LLM agents investigate Chronon binary
-  profiles. The `chronon-query` command returns bounded JSON answers and
-  suggested follow-up queries about hot frames, call paths, and changes over
-  time. The command is available when building from source.
+- Source builds include `chronon-query`, which lets LLM agents analyze
+  Chronon binary profiles. The command returns bounded JSON results and
+  suggests follow-up queries about hot frames, call paths, and changes over time.
 
 ### Changed
 

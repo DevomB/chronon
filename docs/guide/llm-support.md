@@ -9,10 +9,6 @@ This guide covers installation, an example capture, and a first analysis request
 The later sections explain the commands that the agent uses.
 You can also run those commands directly from a terminal.
 
-!!! note "Experimental"
-
-    Query commands and JSON fields can change between releases.
-
 
 ## Install the query tool
 
@@ -269,7 +265,7 @@ The `frame` table describes frames. `stack_frame` describes their order in stack
 `sample_run` stores runs of repeated samples, with `sample_count` as their weight.
 A row count from `sample_run` is therefore not a logical sample count.
 Use the standard query commands for temporal analysis unless you need custom SQL.
-The experimental schema can change.
+If you use custom SQL, check the index schema after you upgrade Chronon.
 
 
 ## Commands and output limits
