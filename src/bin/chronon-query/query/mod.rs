@@ -391,12 +391,11 @@ pub(crate) fn sql_query(
     let max_rows = max_rows.get();
     let max_bytes = max_bytes.get();
     let trimmed = sql.trim_start();
-    let starts_with = |prefix: &str| {
-        trimmed
-            .get(..prefix.len())
-            .is_some_and(|value| value.eq_ignore_ascii_case(prefix))
-    };
-    if !(starts_with("select ") || starts_with("with ")) {
+    let keyword = trimmed
+        .split(|c: char| c.is_ascii_whitespace() || c == '(')
+        .next()
+        .unwrap_or_default();
+    if !(keyword.eq_ignore_ascii_case("select") || keyword.eq_ignore_ascii_case("with")) {
         bail!("only read-only SELECT/WITH queries are allowed");
     }
     let conn = open_index_for_query(profile)?;
