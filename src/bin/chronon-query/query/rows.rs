@@ -1546,12 +1546,15 @@ mod tests {
         let profile = temp.path().join("diff.bin");
         let mut writer = new_test_writer(&profile)?;
         for (offset, function) in [
-            (0, "shared"),
-            (1_000, "a_only"),
-            (2_000, "shared"),
-            (3_000, "b_only"),
-            (4_000, "b_only"),
-            (5_000, "b_only"),
+            (0, "steady"),
+            (1_000, "growing"),
+            (2_000, "steady"),
+            (3_000, "growing"),
+            (4_000, "growing"),
+            (5_000, "growing"),
+            (6_000, "growing"),
+            (7_000, "growing"),
+            (8_000, "growing"),
         ] {
             write_sample(
                 &mut writer,
@@ -1566,59 +1569,22 @@ mod tests {
         let response = diff(
             &profile,
             &TimeRange::new(0, 2_000)?,
-            &TimeRange::new(2_000, 6_000)?,
+            &TimeRange::new(2_000, 9_000)?,
             Some(ThreadScope::Thread(NativeThreadId::try_from(11_u64)?)),
             limit(10),
         )?;
-        let shared = response["rows"]
-            .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["frame"]["function"] == "shared"))
-            .ok_or_else(|| anyhow!("missing shared frame from diff"))?;
-        assert_eq!(shared["delta_samples"], 0);
-        assert_eq!(shared["a_percent"], 50.0);
-        assert_eq!(shared["b_percent"], 25.0);
         assert_eq!(response["thread_id"], 11);
-        Ok(())
-    }
+        let growing = &response["rows"][0];
+        assert_eq!(growing["frame"]["function"], "growing");
+        assert_eq!(growing["delta_samples"], 5);
+        assert_eq!(growing["delta_percent_points"], 35.71);
 
-    #[test]
-    fn diff_rounds_percentage_point_deltas() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let profile = temp.path().join("diff-rounding.bin");
-        let mut writer = new_test_writer(&profile)?;
-        for (offset, function) in [
-            (0, "shared"),
-            (1_000, "a_only"),
-            (2_000, "a_only"),
-            (3_000, "shared"),
-            (4_000, "b_only"),
-            (5_000, "b_only"),
-            (6_000, "b_only"),
-        ] {
-            write_sample(
-                &mut writer,
-                11,
-                1_000_000 + offset,
-                ThreadStatus::ON_CPU,
-                &[("app.py", function, 1)],
-            )?;
-        }
-        finish_test_writer(writer)?;
-
-        let response = diff(
-            &profile,
-            &TimeRange::new(0, 3_000)?,
-            &TimeRange::new(3_000, 7_000)?,
-            None,
-            limit(10),
-        )?;
-        let shared = response["rows"]
-            .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["frame"]["function"] == "shared"))
-            .ok_or_else(|| anyhow!("missing shared frame from diff"))?;
-        assert_eq!(shared["a_percent"], 33.33);
-        assert_eq!(shared["b_percent"], 25.0);
-        assert_eq!(shared["delta_percent_points"], -8.33);
+        let steady = &response["rows"][1];
+        assert_eq!(steady["frame"]["function"], "steady");
+        assert_eq!(steady["delta_samples"], 0);
+        assert_eq!(steady["a_percent"], 50.0);
+        assert_eq!(steady["b_percent"], 14.29);
+        assert_eq!(steady["delta_percent_points"], -35.71);
         Ok(())
     }
 
