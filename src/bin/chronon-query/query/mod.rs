@@ -320,6 +320,7 @@ pub(crate) fn diff(
             continue;
         }
         let percent_delta = percent(counts.b_samples, total_b) - percent(counts.a_samples, total_a);
+        let percent_delta = (percent_delta * 100.0).round() / 100.0;
         rows.push(DiffCandidate {
             abs_percent_delta: percent_delta.abs(),
             abs_sample_delta: delta.abs(),
