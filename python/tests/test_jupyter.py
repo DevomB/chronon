@@ -150,7 +150,7 @@ def test_render_profile_safe_reports_oserror(
     def _fail(*_args: object, **_kwargs: object) -> None:
         raise OSError("render failed")
 
-    magic._render_profile = _fail # type: ignore[attr-defined]
+    magic._render_profile = _fail  # type: ignore[attr-defined]
     assert (
         magic._render_profile_safe("cell()", "cell.py", "tmp.chronon", "out.chronon")
         is False
@@ -208,7 +208,7 @@ def test_profile_keeps_temp_profile_when_render_fails_without_output(
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     magic._profile_context = lambda *_args: _Context()
-    magic._render_profile = _fail # type: ignore[attr-defined]
+    magic._render_profile = _fail  # type: ignore[attr-defined]
 
     magic.profile("", "pass")
 
