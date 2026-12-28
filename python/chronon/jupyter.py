@@ -219,8 +219,7 @@ if HAS_IPYTHON:
 
             finally:
                 self._safe_unlink(code_path)
-                if not args.output:
-                    self._safe_unlink(profile_path)
+                self._safe_unlink(profile_path)
 else:
 
     class ProfileMagic:
